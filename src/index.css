@@ -1,0 +1,14 @@
+/* Global styles for the application.  Remove default margin and
+ * ensure the root element fills the viewport so the map can take
+ * up the entire screen. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: sans-serif;
+}
