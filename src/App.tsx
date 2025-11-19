@@ -20,6 +20,33 @@ type PuskesmasConfig = {
   offsetRight: number;
 };
 
+type BasemapKey = 'osm' | 'terrain' | 'satellite';
+
+const BASEMAP_LAYER_IDS: Record<BasemapKey, string> = {
+  osm: 'base-osm',
+  terrain: 'google-terrain',
+  satellite: 'google-satellite',
+};
+
+const BASEMAP_LABELS: Record<BasemapKey, string> = {
+  osm: 'OpenStreetMap',
+  terrain: 'Google Terrain',
+  satellite: 'Google Satellite/Imagery',
+};
+
+const TOPONIMI_SOURCE_ID = 'toponimi-source';
+const TOPONIMI_LAYER_ID = 'toponimi-layer';
+const TOPONIMI_LAYER_IDS = [
+  TOPONIMI_LAYER_ID,
+  `${TOPONIMI_LAYER_ID}-clusters`,
+  `${TOPONIMI_LAYER_ID}-cluster-count`,
+] as const;
+
+const EMPTY_FEATURE_COLLECTION: GeoJSON.FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
 const App = () => {
   const mapContainer = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -29,6 +56,62 @@ const App = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const geojsonRef = useRef<any | null>(null);
   const [hasGeojson, setHasGeojson] = useState(false);
+  const [mapReady, setMapReady] = useState(false);
+  const [activeBasemap, setActiveBasemap] = useState<BasemapKey>('osm');
+  const [puskesmasVisible, setPuskesmasVisible] = useState(true);
+  const puskesmasVisibilityRef = useRef(true);
+  const [toponimiVisible, setToponimiVisible] = useState(false);
+  const [toponimiLoading, setToponimiLoading] = useState(false);
+  const [toponimiLayersReady, setToponimiLayersReady] = useState(false);
+  const [toponimiError, setToponimiError] = useState<string | null>(null);
+  const toponimiCache = useRef<GeoJSON.FeatureCollection | null>(null);
+
+  const runAfterStyleLoaded = useCallback(
+    (map: maplibregl.Map, callback: () => void) => {
+      if (map.isStyleLoaded()) {
+        callback();
+      } else {
+        map.once('styledata', callback);
+      }
+    },
+    []
+  );
+
+  const applyBasemapVisibility = useCallback((map: maplibregl.Map, key: BasemapKey) => {
+    (Object.entries(BASEMAP_LAYER_IDS) as [BasemapKey, string][]).forEach(([layerKey, layerId]) => {
+      if (!map.getLayer(layerId)) return;
+      map.setLayoutProperty(layerId, 'visibility', layerKey === key ? 'visible' : 'none');
+    });
+  }, []);
+
+  const applyToponimiVisibility = useCallback((map: maplibregl.Map, visible: boolean) => {
+    TOPONIMI_LAYER_IDS.forEach((layerId) => {
+      if (!map.getLayer(layerId)) return;
+      map.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
+    });
+  }, []);
+
+  const ensureToponimiData = useCallback(async () => {
+    if (toponimiCache.current) return toponimiCache.current;
+    setToponimiError(null);
+    setToponimiLoading(true);
+    try {
+      const response = await fetch('/TOPONIMI_2024_PT.geojson');
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const payload = (await response.json()) as GeoJSON.FeatureCollection;
+      toponimiCache.current = payload;
+      return payload;
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Gagal memuat layer Toponimi';
+      setToponimiError(message);
+      return null;
+    } finally {
+      setToponimiLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!mapContainer.current) return;
@@ -126,6 +209,7 @@ const App = () => {
     );
 
     mapRef.current = map;
+    setMapReady(true);
 
     async function loadModelsFromGeoJSON(): Promise<PuskesmasConfig[] | null> {
       try {
@@ -288,6 +372,8 @@ const App = () => {
         render(gl, matrix) {
           if (!scene || !camera || !renderer) return;
 
+          if (!puskesmasVisibilityRef.current) return;
+
           const cfg = getConfig();
           if (!cfg) return;
 
@@ -380,6 +466,66 @@ const App = () => {
         setSelectedId(initialModels[0].id);
       }
 
+      if (!map.getSource(TOPONIMI_SOURCE_ID)) {
+        map.addSource(TOPONIMI_SOURCE_ID, {
+          type: 'geojson',
+          data: EMPTY_FEATURE_COLLECTION,
+          cluster: true,
+          clusterRadius: 50,
+          clusterMaxZoom: 16,
+          buffer: 128,
+          tolerance: 0.1,
+          generateId: true,
+        });
+
+        map.addLayer({
+          id: `${TOPONIMI_LAYER_ID}-clusters`,
+          type: 'circle',
+          source: TOPONIMI_SOURCE_ID,
+          filter: ['has', 'point_count'],
+          paint: {
+            'circle-color': '#ff8c00',
+            'circle-radius': ['step', ['get', 'point_count'], 15, 40, 20, 100, 25],
+            'circle-opacity': 0.85,
+            'circle-stroke-color': '#fff',
+            'circle-stroke-width': 1.5,
+          },
+          layout: { visibility: 'none' },
+        });
+
+        map.addLayer({
+          id: `${TOPONIMI_LAYER_ID}-cluster-count`,
+          type: 'symbol',
+          source: TOPONIMI_SOURCE_ID,
+          filter: ['has', 'point_count'],
+          layout: {
+            'text-field': '{point_count_abbreviated}',
+            'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'],
+            'text-size': 11,
+            visibility: 'none',
+          },
+          paint: {
+            'text-color': '#fff',
+          },
+        });
+
+        map.addLayer({
+          id: TOPONIMI_LAYER_ID,
+          type: 'circle',
+          source: TOPONIMI_SOURCE_ID,
+          filter: ['!', ['has', 'point_count']],
+          paint: {
+            'circle-color': '#2b67ff',
+            'circle-radius': 4,
+            'circle-stroke-color': '#fff',
+            'circle-stroke-width': 1,
+            'circle-opacity': 0.9,
+          },
+          layout: { visibility: 'none' },
+        });
+      }
+      setToponimiLayersReady(true);
+
       initialModels.forEach((cfg) => {
         const layer = createPuskesmasLayer(
           map,
@@ -391,10 +537,50 @@ const App = () => {
     });
 
     return () => {
+      setToponimiLayersReady(false);
+      setMapReady(false);
       mapRef.current = null;
       map.remove();
     };
   }, []);
+
+  useEffect(() => {
+    puskesmasVisibilityRef.current = puskesmasVisible;
+    if (mapRef.current) {
+      (mapRef.current as any).triggerRepaint?.();
+    }
+  }, [puskesmasVisible]);
+
+  useEffect(() => {
+    if (!mapReady) return;
+    const map = mapRef.current;
+    if (!map) return;
+    runAfterStyleLoaded(map, () => applyBasemapVisibility(map, activeBasemap));
+  }, [mapReady, activeBasemap, applyBasemapVisibility, runAfterStyleLoaded]);
+
+  useEffect(() => {
+    if (!toponimiLayersReady) return;
+    const map = mapRef.current;
+    if (!map) return;
+    runAfterStyleLoaded(map, () => {
+      applyToponimiVisibility(map, toponimiVisible);
+      if (!toponimiVisible) return;
+      ensureToponimiData().then((data) => {
+        if (data) {
+          const source = map.getSource(TOPONIMI_SOURCE_ID) as
+            | maplibregl.GeoJSONSource
+            | undefined;
+          source?.setData(data);
+        }
+      });
+    });
+  }, [
+    toponimiVisible,
+    toponimiLayersReady,
+    ensureToponimiData,
+    applyToponimiVisibility,
+    runAfterStyleLoaded,
+  ]);
 
   // ===== GUI HANDLERS =====
 
@@ -568,6 +754,88 @@ const App = () => {
           boxShadow: '0 2px 6px rgba(0,0,0,0.25)',
         }}
       >
+        <div style={{ marginBottom: 10 }}>
+          <div style={{ marginBottom: 6, fontWeight: 600 }}>Layer Manager</div>
+          <div style={{ marginBottom: 4, fontSize: 11, fontWeight: 600 }}>Basemap</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {(Object.entries(BASEMAP_LABELS) as [BasemapKey, string][]).map(
+              ([key, label]) => (
+                <label
+                  key={key}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 12,
+                  }}
+                >
+                  <input
+                    type="radio"
+                    name="basemap"
+                    value={key}
+                    checked={activeBasemap === key}
+                    onChange={() => setActiveBasemap(key)}
+                  />
+                  {label}
+                </label>
+              )
+            )}
+          </div>
+          <div
+            style={{
+              marginTop: 8,
+              marginBottom: 4,
+              fontSize: 11,
+              fontWeight: 600,
+            }}
+          >
+            Overlay
+          </div>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={puskesmasVisible}
+              onChange={(e) => setPuskesmasVisible(e.target.checked)}
+            />
+            Puskesmas (3D)
+          </label>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={toponimiVisible}
+              onChange={(e) => {
+                if (!e.target.checked) {
+                  setToponimiError(null);
+                }
+                setToponimiVisible(e.target.checked);
+              }}
+            />
+            Toponimi 2024 (cache)
+            {toponimiLoading && (
+              <span style={{ fontSize: 11, color: '#666' }}>(memuat...)</span>
+            )}
+          </label>
+          {toponimiError && (
+            <div style={{ marginTop: 2, fontSize: 10, color: '#a00' }}>
+              {toponimiError}
+            </div>
+          )}
+        </div>
+
         <div style={{ marginBottom: 6, fontWeight: 600 }}>
           Puskesmas 3D Transform
         </div>

@@ -1,21 +1,67 @@
 {
   "version": 8,
+  "name": "Multi-base WebGIS",
   "sources": {
-    "osm": {
+    "base-osm": {
       "type": "raster",
       "tiles": [
         "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png",
         "https://b.tile.openstreetmap.org/{z}/{x}/{y}.png",
         "https://c.tile.openstreetmap.org/{z}/{x}/{y}.png"
       ],
-      "tileSize": 256
+      "tileSize": 256,
+      "maxzoom": 19,
+      "attribution": "© OpenStreetMap contributors"
+    },
+    "google-terrain": {
+      "type": "raster",
+      "tiles": [
+        "https://mt0.google.com/vt/lyrs=p&x={x}&y={y}&z={z}",
+        "https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}",
+        "https://mt2.google.com/vt/lyrs=p&x={x}&y={y}&z={z}",
+        "https://mt3.google.com/vt/lyrs=p&x={x}&y={y}&z={z}"
+      ],
+      "tileSize": 256,
+      "maxzoom": 19,
+      "attribution": "© Google"
+    },
+    "google-satellite": {
+      "type": "raster",
+      "tiles": [
+        "https://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
+        "https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
+        "https://mt2.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
+        "https://mt3.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"
+      ],
+      "tileSize": 256,
+      "maxzoom": 19,
+      "attribution": "© Google"
     }
   },
   "layers": [
     {
-      "id": "osm",
+      "id": "base-osm",
       "type": "raster",
-      "source": "osm"
+      "source": "base-osm",
+      "layout": {
+        "visibility": "visible"
+      }
+    },
+    {
+      "id": "google-terrain",
+      "type": "raster",
+      "source": "google-terrain",
+      "layout": {
+        "visibility": "none"
+      }
+    },
+    {
+      "id": "google-satellite",
+      "type": "raster",
+      "source": "google-satellite",
+      "layout": {
+        "visibility": "none"
+      }
     }
   ]
 }
